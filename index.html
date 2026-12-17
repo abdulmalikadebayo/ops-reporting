@@ -1,0 +1,209 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Abdul-Malik - AI Operations Reporting</title>
+<style>
+:root{color-scheme:light;--bg:#f6f7f9;--surface:#fff;--ink:#191919;--ink2:#5c5c5c;--line:#e3e5e8;--series:#257de0;--warn:#b35c00;--bad:#b3261e;--good:#1a7f37;--track:#eef0f3}
+@media (prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#111214;--surface:#191919;--ink:#efefef;--ink2:#9c9c9c;--line:#2c2e31;--series:#338ced;--warn:#f0a050;--bad:#f28b82;--good:#5fd07a;--track:#26282b}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+header{background:var(--surface);border-bottom:1px solid var(--line);padding:16px 24px;display:flex;flex-wrap:wrap;gap:16px;align-items:center;justify-content:space-between;position:sticky;top:0;z-index:2}
+h1{font-size:18px;margin:0}
+h2{font-size:17px;margin:0 0 12px}
+h3{font-size:13px;margin:16px 0 8px;color:var(--ink2);font-weight:600;text-transform:uppercase;letter-spacing:.04em}
+main{max-width:1100px;margin:0 auto;padding:20px 24px 60px}
+.controls{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+label{font-size:13px;color:var(--ink2)}
+select{font:inherit;color:var(--ink);background:var(--surface);border:1px solid var(--line);border-radius:6px;padding:6px 10px}
+.card{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:18px 20px;margin-bottom:16px}
+.meta{font-size:13px;color:var(--ink2)}
+.chip{display:inline-block;font-size:12px;font-weight:600;border:1px solid currentColor;border-radius:999px;padding:1px 10px;margin-right:6px;white-space:nowrap}
+.chip.ok{color:var(--good)}.chip.partial,.chip.medium{color:var(--warn)}.chip.failed,.chip.high{color:var(--bad)}.chip.low,.chip.info{color:var(--ink2)}
+.banner{border:1px solid var(--bad);color:var(--bad);border-radius:8px;padding:10px 14px;margin-bottom:16px;background:var(--surface)}
+.banner.warn{border-color:var(--warn);color:var(--warn)}
+.tiles{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}
+.tile{border:1px solid var(--line);border-radius:8px;padding:10px 12px}
+.tile .k{font-size:12px;color:var(--ink2)}
+.tile .v{font-size:22px;font-weight:650;font-variant-numeric:tabular-nums;line-height:1.25}
+.tile .p{font-size:12px;color:var(--ink2)}
+.bars{display:grid;gap:6px}
+.bar{display:grid;grid-template-columns:130px 1fr 70px;gap:10px;align-items:center;font-size:13px}
+.bar .t{height:12px;background:var(--track);border-radius:4px}
+.bar .f{height:12px;background:var(--series);border-radius:0 4px 4px 0;min-width:2px}
+.bar .n{text-align:right;font-variant-numeric:tabular-nums}
+.bar .l{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:20px}
+ul{margin:6px 0;padding-left:20px}li{margin:4px 0}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th,td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line);vertical-align:top}
+th{color:var(--ink2);font-weight:600}
+details{margin-top:8px;font-size:13px}summary{cursor:pointer;color:var(--ink2)}
+.risk{border-left:3px solid var(--line);padding:6px 0 6px 12px;margin:10px 0}
+.empty{color:var(--ink2);font-style:italic}
+</style>
+</head>
+<body>
+<header>
+  <div><h1>AI Operations Reporting</h1><div class="meta" id="sub">Sales, Project Delivery and People Ops</div></div>
+  <div class="controls"><label for="period">Reporting period</label><select id="period" aria-label="Reporting period"></select></div>
+</header>
+<main id="app"><p class="empty">Loading...</p></main>
+<script src="config.js"></script>
+<script>
+'use strict';
+const cfg = window.DASH_CONFIG || {};
+const app = document.getElementById('app');
+const sel = document.getElementById('period');
+
+function el(tag, attrs, ...kids) {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs || {})) { if (v == null || v === false) continue; if (k === 'class') e.className = v; else e.setAttribute(k, v); }
+  for (const kid of kids.flat()) { if (kid == null || kid === false) continue; e.append(kid.nodeType ? kid : document.createTextNode(String(kid))); }
+  return e;
+}
+async function q(path) {
+  const r = await fetch(cfg.SUPABASE_URL + '/rest/v1/' + path, { headers: { apikey: cfg.SUPABASE_KEY } });
+  if (!r.ok) { let m = ''; try { m = (await r.json()).message || ''; } catch (e) {} throw new Error('Database request failed (' + r.status + ') ' + m); }
+  return r.json();
+}
+const nf = new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 });
+const FMT = {
+  int: (v) => nf.format(Math.round(v)),
+  num: (v) => nf.format(v),
+  pct: (v) => (v * 100).toFixed(1) + '%',
+  days: (v) => nf.format(Math.round(v * 10) / 10) + ' d',
+};
+const SPEC = {
+  'Sales': { title: 'Sales', ins: 'sales',
+    tiles: [['total_leads','Total leads','int'],['closed_won_deals','Closed won','int'],['closed_lost_deals','Closed lost','int'],['win_rate','Win rate','pct'],['revenue_won','Revenue won','num'],['pipeline_value','Pipeline value','num'],['marketing_spend','Marketing spend','num'],['cost_per_lead','Cost per lead','num']],
+    charts: [['revenue_by_lead_source','Revenue won by lead source','num']] },
+  'Project Delivery': { title: 'Project Delivery', ins: 'delivery',
+    tiles: [['active_projects','Active projects','int'],['completed_projects','Completed','int'],['blocked_projects','Blocked (now)','int'],['on_time_completion_rate','On-time completion','pct'],['average_delay_days','Average delay','days'],['budget_variance','Budget variance','num'],['over_budget_projects','Over budget','int']],
+    charts: [['active_projects_by_team','Active projects by team','int'],['completed_projects_by_team','Completed projects by team','int'],['active_projects_by_owner','Active projects by owner','int']] },
+  'People Ops': { title: 'People Ops', ins: 'people_ops',
+    tiles: [['applications','Applications','int'],['offers_accepted','Offers accepted','int'],['new_hires','New hires','int'],['exits','Exits','int'],['active_headcount','Headcount (end)','int'],['attrition_rate','Attrition','pct'],['time_to_hire_days','Time to hire','days'],['offer_acceptance_days','Offer to start','days']],
+    charts: [['active_headcount_by_department','Headcount by department','int'],['new_hires_by_department','New hires by department','int'],['exits_by_department','Exits by department','int']] },
+};
+let loadToken = 0;
+
+function tile(m, key, label, fmt) {
+  const row = m.find((r) => r.metric_name === key && r.group_value === '');
+  const prev = m.find((r) => r.metric_name === key + '_previous_period' && r.group_value === '');
+  const val = row && row.metric_value != null ? FMT[fmt](Number(row.metric_value)) : 'n/a';
+  return el('div', { class: 'tile', title: row && row.note ? row.note : null },
+    el('div', { class: 'k' }, label), el('div', { class: 'v' }, val),
+    prev && prev.metric_value != null ? el('div', { class: 'p' }, 'Previous period: ' + FMT[fmt](Number(prev.metric_value))) : null,
+    row && row.note ? el('div', { class: 'p' }, row.note) : null);
+}
+function bars(m, key, title, fmt) {
+  const rows = m.filter((r) => r.metric_name === key && r.group_value !== '' && r.metric_value != null)
+    .map((r) => ({ g: r.group_value, v: Number(r.metric_value) })).sort((a, b) => b.v - a.v || a.g.localeCompare(b.g));
+  if (!rows.length) return null;
+  const max = Math.max(...rows.map((r) => r.v), 0) || 1;
+  const list = el('div', { class: 'bars', role: 'list', 'aria-label': title });
+  rows.forEach((r) => list.append(el('div', { class: 'bar', role: 'listitem', title: r.g + ': ' + FMT[fmt](r.v) },
+    el('div', { class: 'l' }, r.g), el('div', { class: 't' }, el('div', { class: 'f', style: 'width:' + Math.max(0, (r.v / max) * 100) + '%' })), el('div', { class: 'n' }, FMT[fmt](r.v)))));
+  const tbl = el('table', null, el('tr', null, el('th', null, 'Group'), el('th', null, 'Value')), rows.map((r) => el('tr', null, el('td', null, r.g), el('td', null, FMT[fmt](r.v)))));
+  return el('div', null, el('h3', null, title), list, el('details', null, el('summary', null, 'Table view'), tbl));
+}
+function deptCard(dept, m, insight, notes) {
+  const s = SPEC[dept];
+  const mine = m.filter((r) => r.department === dept);
+  const card = el('section', { class: 'card' }, el('h2', null, s.title));
+  const unavailable = notes.find((n) => n.issue === 'source_unavailable' && (n.source === s.ins || (dept === 'People Ops' && n.source === 'people_ops')));
+  if (!mine.length) {
+    card.append(el('div', { class: 'banner' }, el('strong', null, 'Source unavailable. '), unavailable ? unavailable.detail : 'No metrics are stored for this department in this period.'));
+    return card;
+  }
+  card.append(el('div', { class: 'tiles' }, s.tiles.map(([k, l, f]) => tile(mine, k, l, f))));
+  const charts = s.charts.map(([k, t, f]) => bars(mine, k, t, f)).filter(Boolean);
+  if (charts.length) card.append(el('div', { class: 'cols' }, charts));
+  const di = insight && insight.department_insights && insight.department_insights[s.ins];
+  if (Array.isArray(di) && di.length) card.append(el('h3', null, 'AI insights'), el('ul', null, di.map((t) => el('li', null, t))));
+  return card;
+}
+function insightCard(period, insight) {
+  const card = el('section', { class: 'card' }, el('h2', null, 'AI executive summary'));
+  if (!insight) {
+    card.append(el('p', { class: 'empty' }, 'No AI insight is stored for this period.' + (period.status_detail ? ' Reason: ' + period.status_detail : '')));
+    return card;
+  }
+  const unv = Array.isArray(insight.unverified_numbers) ? insight.unverified_numbers : [];
+  card.append(el('p', null, insight.executive_summary),
+    el('p', { class: 'meta' },
+      el('span', { class: 'chip ' + (unv.length ? 'partial' : 'ok') }, unv.length ? 'Figures partly unverified' : 'Figures checked against data'),
+      'Model: ' + (insight.model || 'unknown') + (insight.generated_at ? ' | Generated: ' + new Date(insight.generated_at).toLocaleString() : ''),
+      unv.length ? ' | Could not be traced to the data: ' + unv.join(', ') : ''));
+  if ((insight.risks || []).length) {
+    card.append(el('h3', null, 'Risks'));
+    insight.risks.forEach((r) => card.append(el('div', { class: 'risk' }, el('span', { class: 'chip ' + (['high','medium','low'].includes(r.severity) ? r.severity : 'low') }, String(r.severity || 'low').toUpperCase()), el('strong', null, r.finding), el('div', { class: 'meta' }, 'Area: ' + r.area + '. Evidence: ' + r.evidence))));
+  }
+  if ((insight.recommended_actions || []).length) {
+    card.append(el('h3', null, 'Recommended actions'), el('ul', null, insight.recommended_actions.map((a) => el('li', null, el('strong', null, a.action), ' ', el('span', { class: 'meta' }, '(' + a.area + ') ' + a.reason)))));
+  }
+  return card;
+}
+function qualityCard(notes, insight) {
+  const card = el('section', { class: 'card' }, el('h2', null, 'Data quality'));
+  const act = notes.filter((n) => n.action_needed), info = notes.filter((n) => !n.action_needed);
+  card.append(el('p', { class: 'meta' }, act.length + ' record(s) need action. ' + info.length + ' informational.'));
+  if (!notes.length) { card.append(el('p', { class: 'empty' }, 'No data quality issues recorded for this period.')); }
+  else {
+    const sorted = [...act, ...info];
+    card.append(el('table', null,
+      el('tr', null, ['Priority', 'Source', 'Record', 'Issue', 'What the report did'].map((h) => el('th', null, h))),
+      sorted.map((n) => el('tr', null, el('td', null, el('span', { class: 'chip ' + (n.action_needed ? 'medium' : 'info') }, n.action_needed ? 'ACTION' : 'INFO')), el('td', null, n.source), el('td', null, n.record_id), el('td', null, n.issue), el('td', null, n.detail)))));
+  }
+  const w = insight && Array.isArray(insight.data_quality_warnings) ? insight.data_quality_warnings : [];
+  if (w.length) card.append(el('h3', null, 'AI summary of data issues'), el('ul', null, w.map((t) => el('li', null, t))));
+  return card;
+}
+function render(period, metrics, insight, notes) {
+  app.replaceChildren();
+  const chipCls = ['ok', 'partial', 'failed'].includes(period.status) ? period.status : 'partial';
+  app.append(el('section', { class: 'card' },
+    el('div', null, el('span', { class: 'chip ' + chipCls }, String(period.status).toUpperCase()), el('strong', null, period.label + ': ' + period.period_start + ' to ' + period.period_end)),
+    el('div', { class: 'meta' }, 'Last updated ' + new Date(period.updated_at).toLocaleString() + '. Periods are measured up to the reference date, 30 June 2026.'),
+    period.status_detail ? el('div', { class: 'banner warn', style: 'margin-top:10px' }, period.status_detail) : null));
+  app.append(insightCard(period, insight));
+  Object.keys(SPEC).forEach((d) => app.append(deptCard(d, metrics, insight, notes)));
+  app.append(qualityCard(notes, insight));
+}
+function fail(msg) { app.replaceChildren(el('div', { class: 'banner' }, el('strong', null, 'Could not load the dashboard. '), msg)); }
+
+async function loadPeriod(key) {
+  const my = ++loadToken;
+  app.replaceChildren(el('p', { class: 'empty' }, 'Loading period...'));
+  try {
+    const k = encodeURIComponent(key);
+    const [p, metrics, ins, notes] = await Promise.all([
+      q('report_periods?select=*&period_key=eq.' + k),
+      q('metrics?select=department,metric_name,group_value,metric_value,note&period_key=eq.' + k + '&limit=1000'),
+      q('insights?select=*&period_key=eq.' + k),
+      q('data_quality_notes?select=source,record_id,issue,detail,action_needed&period_key=eq.' + k + '&limit=1000'),
+    ]);
+    if (my !== loadToken) return;
+    if (!p.length) return fail('This period is no longer stored.');
+    render(p[0], metrics, ins[0] || null, notes);
+  } catch (e) { if (my === loadToken) fail(e.message); }
+}
+async function init() {
+  if (!cfg.SUPABASE_URL || !cfg.SUPABASE_KEY || /PASTE_/.test(cfg.SUPABASE_KEY)) return fail('config.js has no publishable key yet.');
+  try {
+    const periods = await q('report_periods?select=period_key,label,period_start,period_end,status');
+    if (!periods.length) return fail('No reports are stored yet. Run the n8n workflow first.');
+    const order = (p) => { const i = ['last_30_days', 'last_90_days', 'year_to_date'].findIndex((x) => p.period_key.startsWith(x)); return i < 0 ? 10 : i; };
+    periods.sort((a, b) => order(a) - order(b) || b.period_end.localeCompare(a.period_end));
+    periods.forEach((p) => sel.append(el('option', { value: p.period_key }, p.label + ' (' + p.period_start + ' to ' + p.period_end + ')' + (p.status !== 'ok' ? ' - ' + p.status : ''))));
+    const want = decodeURIComponent((location.hash.match(/period=([^&]+)/) || [])[1] || '');
+    if (periods.some((p) => p.period_key === want)) sel.value = want;
+    sel.addEventListener('change', () => { history.replaceState(null, '', '#period=' + encodeURIComponent(sel.value)); loadPeriod(sel.value); });
+    loadPeriod(sel.value);
+  } catch (e) { fail(e.message); }
+}
+init();
+</script>
+</body>
+</html>
